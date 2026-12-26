@@ -8,10 +8,17 @@ using Json=shared_ptr<json_object>;
 static Json object(){return Json(json_object_new_object(),json_object_put);}
 static size_t collect(char* data,size_t size,size_t n,void* ctx){
     auto& s=*static_cast<string*>(ctx);
-    if(size*n>1048576-s.size()) return 0;
+    constexpr size_t limit=1048576;
+    if(s.size()>limit || (size && n>(limit-s.size())/size)) return 0;
     try {s.append(data,size*n); return size*n;} catch(...){return 0;}
 }
-static Json request(string url,string method,Json body={},long timeout=20000,bool allowMissing=false){
+// Preserve the JSON string's actual length. A C-string conversion alone silently
+// replaces an embedded NUL and everything following it with the empty suffix.
+static string jsonText(json_object* value,const char* error){
+    check(json_object_is_type(value,json_type_string),error);
+    return string(json_object_get_string(value),size_t(json_object_get_string_len(value)));
+}
+static Json request(string url,string method,Json body={},long timeout=20000,const char* expectedAbsent=nullptr){
     shared_ptr<CURL> c(curl_easy_init(),curl_easy_cleanup);
     check(bool(c),"HTTP初期化失敗");
     auto h=c.get();
@@ -35,7 +42,7 @@ static Json request(string url,string method,Json body={},long timeout=20000,boo
     if(status<200 || status>=300){
         auto type=v?json_object_object_get(v,"error"):nullptr;
         string reason=json_object_is_type(type,json_type_string)?json_object_get_string(type):"";
-        if(allowMissing && status==404 && reason=="no such element") return {};
+        if(expectedAbsent && status==404 && reason==expectedAbsent) return {};
         throw runtime_error("WebDriver HTTP "+to_string(status)+" "+reason);
     }
     return Json(root,v);
@@ -49,7 +56,7 @@ static Value start(int,Args a){
     check(bool(v),"セッション応答なし");
     auto id=json_object_object_get(v.get(),"sessionId");
     check(json_object_is_type(id,json_type_string),"セッションIDなし");
-    string key=json_object_get_string(id);
+    string key=jsonText(id,"IDを取得できません");
     check(!key.empty() && key.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_")==string::npos,"セッションID不正");
     return sessions.add(url+"/"+key);
 }
@@ -64,7 +71,7 @@ static Value go(int,Args a){
 static Value title(int,Args a){
     auto v=request(sessions.get(a[0])+"/title","GET");
     check(json_object_is_type(v.get(),json_type_string),"タイトル取得失敗");
-    return textValue(json_object_get_string(v.get()));
+    return textValue(jsonText(v.get(),"文字列を取得できません"));
 }
 static string element(Args a,long waitMs=0){
     auto body=object();
@@ -79,7 +86,7 @@ static string element(Args a,long waitMs=0){
         for(;;){
             auto remaining=duration_cast<milliseconds>(deadline-steady_clock::now()).count();
             check(remaining>0,"要素待機がタイムアウトしました");
-            result=request(base,"POST",body,long(remaining),true);
+            result=request(base,"POST",body,long(remaining),"no such element");
             if(result) break;
             this_thread::sleep_until(min(deadline,steady_clock::now()+milliseconds(80)));
         }
@@ -87,7 +94,7 @@ static string element(Args a,long waitMs=0){
     check(bool(result),"対象なし");
     auto id=json_object_object_get(result.get(),"element-6066-11e4-a52e-4f735466cecf");
     check(json_object_is_type(id,json_type_string),"要素IDなし");
-    string key=json_object_get_string(id);
+    string key=jsonText(id,"IDを取得できません");
     check(!key.empty() && key!="." && key!=".." && key.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.")==string::npos,"要素ID不正");
     return base+"/"+key;
 }
@@ -104,7 +111,7 @@ static Value inputText(int,Args a){
 static Value getText(int,Args a){
     auto result=request(element(a)+"/text","GET");
     check(json_object_is_type(result.get(),json_type_string),"テキスト取得失敗");
-    return textValue(json_object_get_string(result.get()));
+    return textValue(jsonText(result.get(),"文字列を取得できません"));
 }
 static Value waitFor(int,Args a){
     element(a,integer(a[2],10,30000));
@@ -117,10 +124,11 @@ static Value clearElement(int,Args a){
 static Value currentUrl(int,Args a){
     auto v=request(sessions.get(a[0])+"/url","GET");
     check(json_object_is_type(v.get(),json_type_string),"URL取得失敗");
-    return textValue(json_object_get_string(v.get()));
+    return textValue(jsonText(v.get(),"文字列を取得できません"));
 }
 static Value stop(int,Args a){
-    request(sessions.get(a[0]),"DELETE");
+    // Drivers may already have closed the session (window closed or timed out).
+    request(sessions.get(a[0]),"DELETE",{},20000,"invalid session id");
     return sessions.close(a[0]);
 }
 PLUGIN("hajimu_browser",API("要素待機","wait_for",waitFor,3),API("クリア","clear",clearElement,2),API("現在URL","current_url",currentUrl,1),API("クリック","click",clickElement,2),API("入力","type_text",inputText,3),API("本文","text",getText,2),API("開始","start",start,1),API("移動","navigate",go,2),API("題名","title",title,1),API("終了","quit",stop,1))

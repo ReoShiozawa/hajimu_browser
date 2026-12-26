@@ -38,6 +38,13 @@ with tempfile.TemporaryDirectory() as tmp:
                     "/session/abc/element/a.1/text":"Hajimu"}.get(self.path)
                 if self.command=="GET" and self.path=="/session/abc/url":
                     value="https://example.org/"
+                if self.command=="GET" and self.path.endswith("/title") and sum(x[:2]==("GET",self.path) for x in requests)==2:
+                    value="A\x00B"
+                if self.command=="DELETE":
+                    self.send_response(404)
+                    self.end_headers()
+                    self.wfile.write(json.dumps({"value":{"error":"invalid session id"}}).encode())
+                    return
                 missing=body and requests[-1][2].get("value")=="#late" and requests.count(requests[-1])==1
                 if missing: value={"error":"no such element"}
                 self.send_response(404 if missing else 200)
@@ -48,6 +55,8 @@ with tempfile.TemporaryDirectory() as tmp:
         threading.Thread(target=server.serve_forever,daemon=True).start()
         resources.callback(server.shutdown)
         code=code.replace("4444",str(server.server_port))
+    if pkg=="browser":
+        code=code.replace('表示(P["quit"](session))', 'P["title"](session)\n表示(P["last_error"]() != "")\n表示(P["quit"](session))\nP["title"](session)\n表示(P["last_error"]() != "")')
     file=d/"run.jp"
     file.write_text(code.replace("./hajimu_",base.as_posix()+"/hajimu_"),encoding="utf-8")
     with resources:
@@ -55,6 +64,7 @@ with tempfile.TemporaryDirectory() as tmp:
     expected=(src/"expected.txt").read_text(encoding="utf-8").splitlines()
     if pkg=="serial" and os.name!="nt": expected+=["world","真"]
     if pkg=="browser":
+        expected[-1:]=["真","真","真"]
         assert requests[1]==("POST","/session/abc/url",{"url":"https://example.org/"})
         assert requests[3]==("POST","/session/abc/element",{"using":"css selector","value":"#q"})
         assert requests[4]==("POST","/session/abc/element/a.1/value",{"text":"hello"})
