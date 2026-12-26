@@ -1,0 +1,8 @@
+取り込む "./hajimu_browser.hjp" として P
+変数 session = P["start"](4444)
+表示(P["移動"](session,"https://example.org/"))
+表示(P["title"](session))
+表示(P["type_text"](session,"#q","hello"))
+表示(P["click"](session,"#submit"))
+表示(P["本文"](session,"body"))
+表示(P["quit"](session))

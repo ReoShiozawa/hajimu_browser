@@ -1,0 +1,17 @@
+{
+  "schema_version": 2,
+  "name": "hajimu_browser",
+  "version": "0.1.0",
+  "description": "ローカルWebDriverによるブラウザ操作",
+  "author": "HajimuProject開発チーム",
+  "language": "C++17",
+  "entry": "hajimu_browser.hjp",
+  "platforms": [
+    "macos",
+    "linux",
+    "windows"
+  ],
+  "dependencies": {},
+  "build": "make",
+  "repository": "https://github.com/ReoShiozawa/hajimu_browser"
+}

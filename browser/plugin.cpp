@@ -1,0 +1,92 @@
+#include "common.hpp"
+#include <curl/curl.h>
+#include <json-c/json.h>
+using Json=shared_ptr<json_object>;
+static Json object(){return Json(json_object_new_object(),json_object_put);}
+static size_t collect(char* data,size_t size,size_t n,void* ctx){
+    auto& s=*static_cast<string*>(ctx);
+    if(size*n>1048576-s.size()) return 0;
+    try {s.append(data,size*n); return size*n;} catch(...){return 0;}
+}
+static Json request(string url,string method,Json body={}){
+    shared_ptr<CURL> c(curl_easy_init(),curl_easy_cleanup);
+    check(bool(c),"HTTP初期化失敗");
+    auto h=c.get();
+    string response;
+    shared_ptr<curl_slist> headers(curl_slist_append(nullptr,"Content-Type: application/json"),curl_slist_free_all);
+    curl_easy_setopt(h,CURLOPT_URL,url.c_str());
+    curl_easy_setopt(h,CURLOPT_PROXY,"");
+    curl_easy_setopt(h,CURLOPT_TIMEOUT,20L);
+    curl_easy_setopt(h,CURLOPT_HTTPHEADER,headers.get());
+    curl_easy_setopt(h,CURLOPT_CUSTOMREQUEST,method.c_str());
+    curl_easy_setopt(h,CURLOPT_WRITEFUNCTION,collect);
+    curl_easy_setopt(h,CURLOPT_WRITEDATA,&response);
+    if(body) curl_easy_setopt(h,CURLOPT_POSTFIELDS,json_object_to_json_string(body.get()));
+    check(curl_easy_perform(h)==CURLE_OK,"WebDriverに接続できません");
+    long status=0;
+    curl_easy_getinfo(h,CURLINFO_RESPONSE_CODE,&status);
+    check(status>=200 && status<300,"WebDriver HTTP "+to_string(status));
+    Json root(json_tokener_parse(response.c_str()),json_object_put);
+    json_object* v=nullptr;
+    check(root && json_object_object_get_ex(root.get(),"value",&v),"WebDriverの応答が不正です");
+    return Json(root,v);
+}
+static Handles<string> sessions;
+static Value start(int,Args a){
+    string url="http://127.0.0.1:"+to_string(integer(a[0],1,65535))+"/session";
+    auto body=object();
+    json_object_object_add(body.get(),"capabilities",json_object_new_object());
+    auto v=request(url,"POST",body);
+    check(bool(v),"セッション応答なし");
+    auto id=json_object_object_get(v.get(),"sessionId");
+    check(json_object_is_type(id,json_type_string),"セッションIDなし");
+    string key=json_object_get_string(id);
+    check(!key.empty() && key.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_")==string::npos,"セッションID不正");
+    return sessions.add(url+"/"+key);
+}
+static Value go(int,Args a){
+    string url=str(a[1]);
+    check(url.rfind("https://",0)==0 || url.rfind("http://",0)==0,"HTTPまたはHTTPSに限定しています");
+    auto body=object();
+    json_object_object_add(body.get(),"url",json_object_new_string(url.c_str()));
+    request(sessions.get(a[0])+"/url","POST",body);
+    return hajimu_bool(true);
+}
+static Value title(int,Args a){
+    auto v=request(sessions.get(a[0])+"/title","GET");
+    check(json_object_is_type(v.get(),json_type_string),"タイトル取得失敗");
+    return textValue(json_object_get_string(v.get()));
+}
+static string element(Args a){
+    auto body=object();
+    string selector=str(a[1]),base=sessions.get(a[0])+"/element";
+    json_object_object_add(body.get(),"using",json_object_new_string("css selector"));
+    json_object_object_add(body.get(),"value",json_object_new_string(selector.c_str()));
+    auto result=request(base,"POST",body);
+    check(bool(result),"対象なし");
+    auto id=json_object_object_get(result.get(),"element-6066-11e4-a52e-4f735466cecf");
+    check(json_object_is_type(id,json_type_string),"要素IDなし");
+    string key=json_object_get_string(id);
+    check(!key.empty() && key!="." && key!=".." && key.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.")==string::npos,"要素ID不正");
+    return base+"/"+key;
+}
+static Value clickElement(int,Args a){
+    request(element(a)+"/click","POST",object());
+    return hajimu_bool(true);
+}
+static Value inputText(int,Args a){
+    auto body=object();
+    json_object_object_add(body.get(),"text",json_object_new_string(str(a[2]).c_str()));
+    request(element(a)+"/value","POST",body);
+    return hajimu_bool(true);
+}
+static Value getText(int,Args a){
+    auto result=request(element(a)+"/text","GET");
+    check(json_object_is_type(result.get(),json_type_string),"テキスト取得失敗");
+    return textValue(json_object_get_string(result.get()));
+}
+static Value stop(int,Args a){
+    request(sessions.get(a[0]),"DELETE");
+    return sessions.close(a[0]);
+}
+PLUGIN("hajimu_browser",API("クリック","click",clickElement,2),API("入力","type_text",inputText,3),API("本文","text",getText,2),API("開始","start",start,1),API("移動","navigate",go,2),API("題名","title",title,1),API("終了","quit",stop,1))
