@@ -4,6 +4,7 @@
   "version": "0.2.1",
   "description": "ローカルWebDriverによるブラウザ操作",
   "author": "HajimuProject開発チーム",
+  "license": "MIT",
   "language": "C++17",
   "entry": "hajimu_browser.hjp",
   "platforms": [
