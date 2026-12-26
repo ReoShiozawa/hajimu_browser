@@ -1,3 +1,6 @@
+#define PACKAGE_VERSION "0.2.0"
+#include <thread>
+#include <chrono>
 #include "common.hpp"
 #include <curl/curl.h>
 #include <json-c/json.h>
@@ -8,7 +11,7 @@ static size_t collect(char* data,size_t size,size_t n,void* ctx){
     if(size*n>1048576-s.size()) return 0;
     try {s.append(data,size*n); return size*n;} catch(...){return 0;}
 }
-static Json request(string url,string method,Json body={}){
+static Json request(string url,string method,Json body={},long timeout=20000,bool allowMissing=false){
     shared_ptr<CURL> c(curl_easy_init(),curl_easy_cleanup);
     check(bool(c),"HTTP初期化失敗");
     auto h=c.get();
@@ -16,7 +19,7 @@ static Json request(string url,string method,Json body={}){
     shared_ptr<curl_slist> headers(curl_slist_append(nullptr,"Content-Type: application/json"),curl_slist_free_all);
     curl_easy_setopt(h,CURLOPT_URL,url.c_str());
     curl_easy_setopt(h,CURLOPT_PROXY,"");
-    curl_easy_setopt(h,CURLOPT_TIMEOUT,20L);
+    curl_easy_setopt(h,CURLOPT_TIMEOUT_MS,timeout);
     curl_easy_setopt(h,CURLOPT_HTTPHEADER,headers.get());
     curl_easy_setopt(h,CURLOPT_CUSTOMREQUEST,method.c_str());
     curl_easy_setopt(h,CURLOPT_WRITEFUNCTION,collect);
@@ -25,10 +28,16 @@ static Json request(string url,string method,Json body={}){
     check(curl_easy_perform(h)==CURLE_OK,"WebDriverに接続できません");
     long status=0;
     curl_easy_getinfo(h,CURLINFO_RESPONSE_CODE,&status);
-    check(status>=200 && status<300,"WebDriver HTTP "+to_string(status));
+
     Json root(json_tokener_parse(response.c_str()),json_object_put);
     json_object* v=nullptr;
     check(root && json_object_object_get_ex(root.get(),"value",&v),"WebDriverの応答が不正です");
+    if(status<200 || status>=300){
+        auto type=v?json_object_object_get(v,"error"):nullptr;
+        string reason=json_object_is_type(type,json_type_string)?json_object_get_string(type):"";
+        if(allowMissing && status==404 && reason=="no such element") return {};
+        throw runtime_error("WebDriver HTTP "+to_string(status)+" "+reason);
+    }
     return Json(root,v);
 }
 static Handles<string> sessions;
@@ -57,12 +66,24 @@ static Value title(int,Args a){
     check(json_object_is_type(v.get(),json_type_string),"タイトル取得失敗");
     return textValue(json_object_get_string(v.get()));
 }
-static string element(Args a){
+static string element(Args a,long waitMs=0){
     auto body=object();
     string selector=str(a[1]),base=sessions.get(a[0])+"/element";
     json_object_object_add(body.get(),"using",json_object_new_string("css selector"));
     json_object_object_add(body.get(),"value",json_object_new_string(selector.c_str()));
-    auto result=request(base,"POST",body);
+    Json result;
+    if(!waitMs) result=request(base,"POST",body);
+    else {
+        using namespace chrono;
+        auto deadline=steady_clock::now()+milliseconds(waitMs);
+        for(;;){
+            auto remaining=duration_cast<milliseconds>(deadline-steady_clock::now()).count();
+            check(remaining>0,"要素待機がタイムアウトしました");
+            result=request(base,"POST",body,long(remaining),true);
+            if(result) break;
+            this_thread::sleep_until(min(deadline,steady_clock::now()+milliseconds(80)));
+        }
+    }
     check(bool(result),"対象なし");
     auto id=json_object_object_get(result.get(),"element-6066-11e4-a52e-4f735466cecf");
     check(json_object_is_type(id,json_type_string),"要素IDなし");
@@ -85,8 +106,21 @@ static Value getText(int,Args a){
     check(json_object_is_type(result.get(),json_type_string),"テキスト取得失敗");
     return textValue(json_object_get_string(result.get()));
 }
+static Value waitFor(int,Args a){
+    element(a,integer(a[2],10,30000));
+    return hajimu_bool(true);
+}
+static Value clearElement(int,Args a){
+    request(element(a)+"/clear","POST",object());
+    return hajimu_bool(true);
+}
+static Value currentUrl(int,Args a){
+    auto v=request(sessions.get(a[0])+"/url","GET");
+    check(json_object_is_type(v.get(),json_type_string),"URL取得失敗");
+    return textValue(json_object_get_string(v.get()));
+}
 static Value stop(int,Args a){
     request(sessions.get(a[0]),"DELETE");
     return sessions.close(a[0]);
 }
-PLUGIN("hajimu_browser",API("クリック","click",clickElement,2),API("入力","type_text",inputText,3),API("本文","text",getText,2),API("開始","start",start,1),API("移動","navigate",go,2),API("題名","title",title,1),API("終了","quit",stop,1))
+PLUGIN("hajimu_browser",API("要素待機","wait_for",waitFor,3),API("クリア","clear",clearElement,2),API("現在URL","current_url",currentUrl,1),API("クリック","click",clickElement,2),API("入力","type_text",inputText,3),API("本文","text",getText,2),API("開始","start",start,1),API("移動","navigate",go,2),API("題名","title",title,1),API("終了","quit",stop,1))

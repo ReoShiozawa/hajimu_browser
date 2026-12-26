@@ -5,4 +5,7 @@
 表示(P["type_text"](session,"#q","hello"))
 表示(P["click"](session,"#submit"))
 表示(P["本文"](session,"body"))
+表示(P["wait_for"](session,"#late",3000))
+表示(P["クリア"](session,"#q"))
+表示(P["current_url"](session))
 表示(P["quit"](session))

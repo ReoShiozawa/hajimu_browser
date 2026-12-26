@@ -36,7 +36,11 @@ with tempfile.TemporaryDirectory() as tmp:
                 value={"/session":{"sessionId":"abc"},"/session/abc/title":"Bridge",
                     "/session/abc/element":{"element-6066-11e4-a52e-4f735466cecf":"a.1"},
                     "/session/abc/element/a.1/text":"Hajimu"}.get(self.path)
-                self.send_response(200)
+                if self.command=="GET" and self.path=="/session/abc/url":
+                    value="https://example.org/"
+                missing=body and requests[-1][2].get("value")=="#late" and requests.count(requests[-1])==1
+                if missing: value={"error":"no such element"}
+                self.send_response(404 if missing else 200)
                 self.end_headers()
                 self.wfile.write(json.dumps({"value":value}).encode())
             do_GET=do_POST=do_DELETE=respond
@@ -55,6 +59,8 @@ with tempfile.TemporaryDirectory() as tmp:
         assert requests[3]==("POST","/session/abc/element",{"using":"css selector","value":"#q"})
         assert requests[4]==("POST","/session/abc/element/a.1/value",{"text":"hello"})
         assert requests[6]==("POST","/session/abc/element/a.1/click",{})
+        assert sum(body is not None and body.get("value")=="#late" for _,_,body in requests)==2
+        assert ("POST","/session/abc/element/a.1/clear",{}) in requests
         assert requests[-1]==("DELETE","/session/abc",None)
     if pkg=="camera":
         assert (d/"shot.png").read_bytes().startswith(b"\x89PNG")
@@ -64,6 +70,11 @@ with tempfile.TemporaryDirectory() as tmp:
         assert not list(d.glob(".hjp-*"))
     if r.returncode or r.stdout.splitlines()!=expected:
         raise RuntimeError((r.returncode,r.stdout[:600],r.stderr[:900],expected))
+    if pkg=="python":
+        file.write_text(file.read_text(encoding="utf-8").splitlines()[0]+"\nP[\"version\"]()\n表示(P[\"last_error\"]() != \"\")\n",encoding="utf-8")
+        bad=subprocess.run([exe,file],cwd=d,timeout=10,capture_output=True,encoding="utf-8",
+                           env=dict(os.environ,HAJIMU_PYTHON_LIBRARY="missing"))
+        assert bad.returncode==0 and bad.stdout.strip()=="真",bad
     if pkg=="zip":
         assert (d/"copy.bin").read_bytes()==payload
         with zipfile.ZipFile(d/"a.zip") as z:
