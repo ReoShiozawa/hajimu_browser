@@ -1,0 +1,8 @@
+取り込む "hajimu_browser" として P
+変数 session = P["開始"](4444)
+if is_null(session):
+    throw P["エラー"]()
+end
+P["移動"](session,"https://example.org/")
+表示(P["題名"](session))
+P["終了"](session)

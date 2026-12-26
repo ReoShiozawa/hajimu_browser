@@ -1,7 +1,7 @@
 {
   "schema_version": 2,
   "name": "hajimu_browser",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "ローカルWebDriverによるブラウザ操作",
   "author": "HajimuProject開発チーム",
   "language": "C++17",
