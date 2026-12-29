@@ -1,6 +1,6 @@
 # hajimu_browser
 
-WebDriver client for Hajimu · [v0.2.1](https://github.com/ReoShiozawa/hajimu_browser/releases/tag/v0.2.1) · [API](#api) · [技術資料](docs/usage.md) · [変更履歴](CHANGELOG.md)
+WebDriver client for Hajimu · [v0.3.0](https://github.com/ReoShiozawa/hajimu_browser/releases/tag/v0.3.0) · [API](#api) · [技術資料](docs/usage.md) · [変更履歴](CHANGELOG.md)
 
 ローカルで起動したWebDriverを介してブラウザを操作します。CSSセレクターで要素を指定します。
 
@@ -62,6 +62,25 @@ Example Domain
 | `要素待機` | `wait_for(session, css, timeoutMs)` |
 | `クリア` | `clear(session, css)` |
 | `現在URL` | `current_url(session)` |
+| `ヘッドレス開始` | `start_headless(port)` |
+| `要素数` | `count(session, css)` |
+| `属性` | `attribute(session, css, name)` |
+| `入力値` | `value(session, css)` |
+| `有効` | `is_enabled(session, css)` |
+| `選択済み` | `is_selected(session, css)` |
+| `戻る` | `back(session)` |
+| `進む` | `forward(session)` |
+| `再読み込み` | `refresh(session)` |
+| `スクリーンショット` | `screenshot(session, path)` |
+| `タブ一覧` | `tabs(session)` |
+| `現在タブ` | `current_tab(session)` |
+| `新規タブ` | `new_tab(session)` |
+| `タブ切替` | `switch_tab(session, id)` |
+| `タブを閉じる` | `close_tab(session)` |
+| `フレーム切替` | `switch_frame(session, css)` |
+| `親フレーム` | `parent_frame(session)` |
+| `最上位フレーム` | `default_content(session)` |
+| `操作可能待機` | `wait_clickable(session, css, timeoutMs)` |
 | `エラー` | `last_error()` |
 
 失敗時は次の操作の前に `P["エラー"]()` を確認してください。通常の戻り値が偽、空配列、0の場合と区別できます。制限とデータ形式は[技術資料](docs/usage.md)を参照してください。
@@ -72,7 +91,8 @@ C++17、make、Python 3を使います。リポジトリ直下で実行してく
 
 ```sh
 make
-python3 stress.py browser /path/to/nihongo
+make test HAJIMU=/path/to/nihongo
+make test-real HAJIMU=/path/to/nihongo CHROMEDRIVER=/path/to/chromedriver
 ```
 
 修正PRには、変更前に失敗して変更後に成功する最小の例を添えてください。[不具合報告](https://github.com/ReoShiozawa/hajimu_browser/issues/new)にはOS、はじむとパッケージの版、期待結果、実際の出力を記載し、認証情報や個人データは除いてください。

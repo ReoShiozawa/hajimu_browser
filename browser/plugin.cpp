@@ -1,14 +1,15 @@
-#define PACKAGE_VERSION "0.2.1"
+#define PACKAGE_VERSION "0.3.0"
 #include <thread>
 #include <chrono>
 #include "common.hpp"
+#include "output.hpp"
 #include <curl/curl.h>
 #include <json-c/json.h>
 using Json=shared_ptr<json_object>;
 static Json object(){return Json(json_object_new_object(),json_object_put);}
+template<size_t limit>
 static size_t collect(char* data,size_t size,size_t n,void* ctx){
     auto& s=*static_cast<string*>(ctx);
-    constexpr size_t limit=1048576;
     if(s.size()>limit || (size && n>(limit-s.size())/size)) return 0;
     try {s.append(data,size*n); return size*n;} catch(...){return 0;}
 }
@@ -29,10 +30,15 @@ static Json request(string url,string method,Json body={},long timeout=20000,con
     curl_easy_setopt(h,CURLOPT_TIMEOUT_MS,timeout);
     curl_easy_setopt(h,CURLOPT_HTTPHEADER,headers.get());
     curl_easy_setopt(h,CURLOPT_CUSTOMREQUEST,method.c_str());
-    curl_easy_setopt(h,CURLOPT_WRITEFUNCTION,collect);
+    curl_easy_setopt(h,CURLOPT_WRITEFUNCTION,
+                     url.size()>=11 && url.compare(url.size()-11,11,"/screenshot")==0
+                     ?collect<16*1048576>:collect<1048576>);
     curl_easy_setopt(h,CURLOPT_WRITEDATA,&response);
     if(body) curl_easy_setopt(h,CURLOPT_POSTFIELDS,json_object_to_json_string(body.get()));
-    check(curl_easy_perform(h)==CURLE_OK,"WebDriverに接続できません");
+    auto rc=curl_easy_perform(h);
+    check(rc!=CURLE_OPERATION_TIMEDOUT,"WebDriverがタイムアウトしました");
+    check(rc!=CURLE_WRITE_ERROR,"WebDriver応答が大きすぎます");
+    check(rc==CURLE_OK,"WebDriverに接続できません");
     long status=0;
     curl_easy_getinfo(h,CURLINFO_RESPONSE_CODE,&status);
 
@@ -41,17 +47,29 @@ static Json request(string url,string method,Json body={},long timeout=20000,con
     check(root && json_object_object_get_ex(root.get(),"value",&v),"WebDriverの応答が不正です");
     if(status<200 || status>=300){
         auto type=v?json_object_object_get(v,"error"):nullptr;
-        string reason=json_object_is_type(type,json_type_string)?json_object_get_string(type):"";
+        string reason=json_object_is_type(type,json_type_string)?jsonText(type,"エラー応答不正"):"";
         if(expectedAbsent && status==404 && reason==expectedAbsent) return {};
         throw runtime_error("WebDriver HTTP "+to_string(status)+" "+reason);
     }
     return Json(root,v);
 }
 static Handles<string> sessions;
-static Value start(int,Args a){
+static Value startSession(Args a,bool chrome){
     string url="http://127.0.0.1:"+to_string(integer(a[0],1,65535))+"/session";
     auto body=object();
-    json_object_object_add(body.get(),"capabilities",json_object_new_object());
+    auto caps=json_object_new_object();
+    json_object_object_add(body.get(),"capabilities",caps);
+    if(chrome){
+        auto match=json_object_new_object();
+        json_object_object_add(caps,"alwaysMatch",match);
+        json_object_object_add(match,"browserName",json_object_new_string("chrome"));
+        auto opts=json_object_new_object();
+        json_object_object_add(match,"goog:chromeOptions",opts);
+        auto flags=json_object_new_array();
+        json_object_object_add(opts,"args",flags);
+        for(auto flag:{"--headless","--disable-background-networking","--no-first-run"})
+            json_object_array_add(flags,json_object_new_string(flag));
+    }
     auto v=request(url,"POST",body);
     check(bool(v),"セッション応答なし");
     auto id=json_object_object_get(v.get(),"sessionId");
@@ -60,6 +78,8 @@ static Value start(int,Args a){
     check(!key.empty() && key.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_")==string::npos,"セッションID不正");
     return sessions.add(url+"/"+key);
 }
+static Value start(int,Args a){return startSession(a,false);}
+static Value headless(int,Args a){return startSession(a,true);}
 static Value go(int,Args a){
     string url=str(a[1]);
     check(url.rfind("https://",0)==0 || url.rfind("http://",0)==0,"HTTPまたはHTTPSに限定しています");
@@ -73,11 +93,16 @@ static Value title(int,Args a){
     check(json_object_is_type(v.get(),json_type_string),"タイトル取得失敗");
     return textValue(jsonText(v.get(),"文字列を取得できません"));
 }
-static string element(Args a,long waitMs=0){
+static Json locator(Args a){
     auto body=object();
-    string selector=str(a[1]),base=sessions.get(a[0])+"/element";
+    string selector=str(a[1]);
     json_object_object_add(body.get(),"using",json_object_new_string("css selector"));
     json_object_object_add(body.get(),"value",json_object_new_string(selector.c_str()));
+    return body;
+}
+static string elementId(Args a,long waitMs=0){
+    auto body=locator(a);
+    string base=sessions.get(a[0])+"/element";
     Json result;
     if(!waitMs) result=request(base,"POST",body);
     else {
@@ -96,7 +121,10 @@ static string element(Args a,long waitMs=0){
     check(json_object_is_type(id,json_type_string),"要素IDなし");
     string key=jsonText(id,"IDを取得できません");
     check(!key.empty() && key!="." && key!=".." && key.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.")==string::npos,"要素ID不正");
-    return base+"/"+key;
+    return key;
+}
+static string element(Args a,long waitMs=0){
+    return sessions.get(a[0])+"/element/"+elementId(a,waitMs);
 }
 static Value clickElement(int,Args a){
     request(element(a)+"/click","POST",object());
@@ -131,4 +159,177 @@ static Value stop(int,Args a){
     request(sessions.get(a[0]),"DELETE",{},20000,"invalid session id");
     return sessions.close(a[0]);
 }
-PLUGIN("hajimu_browser",API("要素待機","wait_for",waitFor,3),API("クリア","clear",clearElement,2),API("現在URL","current_url",currentUrl,1),API("クリック","click",clickElement,2),API("入力","type_text",inputText,3),API("本文","text",getText,2),API("開始","start",start,1),API("移動","navigate",go,2),API("題名","title",title,1),API("終了","quit",stop,1))
+static Value countElements(int,Args a){
+    auto result=request(sessions.get(a[0])+"/elements","POST",locator(a));
+    check(json_object_is_type(result.get(),json_type_array),"要素一覧が不正です");
+    return hajimu_number(json_object_array_length(result.get()));
+}
+static Value attribute(int,Args a){
+    string name=str(a[2]);
+    check(!name.empty() && name.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_:")==string::npos,"属性名不正");
+    auto v=request(element(a)+"/attribute/"+name,"GET");
+    return v?textValue(jsonText(v.get(),"属性値が不正です")):hajimu_null();
+}
+static Value inputValue(int,Args a){
+    auto v=request(element(a)+"/property/value","GET");
+    return textValue(jsonText(v.get(),"文字列の入力値がありません"));
+}
+static Value state(Args a,const char* suffix){
+    auto v=request(element(a)+suffix,"GET");
+    check(json_object_is_type(v.get(),json_type_boolean),"要素状態が不正です");
+    return hajimu_bool(json_object_get_boolean(v.get()));
+}
+static Value enabled(int,Args a){return state(a,"/enabled");}
+static Value selected(int,Args a){return state(a,"/selected");}
+static Value historyCommand(Args a,const char* suffix){
+    request(sessions.get(a[0])+suffix,"POST",object());
+    return hajimu_bool(true);
+}
+static Value back(int,Args a){return historyCommand(a,"/back");}
+static Value forward(int,Args a){return historyCommand(a,"/forward");}
+static string tabId(json_object* v){
+    auto id=jsonText(v,"タブIDが不正です");
+    check(!id.empty() && id.find('\0')==string::npos,"タブIDが不正です");
+    return id;
+}
+static vector<string> handles(json_object* v){
+    check(json_object_is_type(v,json_type_array),"タブ一覧が不正です");
+    vector<string> ids;
+    for(size_t i=0;i<json_object_array_length(v);i++)
+        ids.push_back(tabId(json_object_array_get_idx(v,i)));
+    return ids;
+}
+static Value tabs(int,Args a){
+    auto result=request(sessions.get(a[0])+"/window/handles","GET");
+    auto ids=handles(result.get());
+    auto out=hajimu_array();
+    for(auto& id:ids) hajimu_array_push(&out,textValue(id));
+    return out;
+}
+static Value currentTab(int,Args a){
+    return textValue(tabId(request(sessions.get(a[0])+"/window","GET").get()));
+}
+static Value selectTab(const string& base,const string& id){
+    check(!id.empty(),"タブIDが必要です");
+    auto body=object();
+    json_object_object_add(body.get(),"handle",json_object_new_string(id.c_str()));
+    request(base+"/window","POST",body);
+    return hajimu_bool(true);
+}
+static Value switchTab(int,Args a){return selectTab(sessions.get(a[0]),str(a[1]));}
+static Value newTab(int,Args a){
+    auto& base=sessions.get(a[0]);
+    auto body=object();
+    json_object_object_add(body.get(),"type",json_object_new_string("tab"));
+    auto v=request(base+"/window/new","POST",body);
+    check(json_object_is_type(v.get(),json_type_object),"タブ作成失敗");
+    auto id=tabId(json_object_object_get(v.get(),"handle"));
+    selectTab(base,id);
+    return textValue(id);
+}
+static Value closeTab(int,Args a){
+    auto& base=sessions.get(a[0]);
+    auto before=handles(request(base+"/window/handles","GET").get());
+    check(before.size()>1,"最後のタブは終了で閉じてください");
+    auto after=handles(request(base+"/window","DELETE").get());
+    check(!after.empty(),"残りのタブがありません");
+    return selectTab(base,after.front());
+}
+static Value frame(Args a,json_object* id){
+    auto body=object();
+    json_object_object_add(body.get(),"id",id);
+    request(sessions.get(a[0])+"/frame","POST",body);
+    return hajimu_bool(true);
+}
+static Value switchFrame(int,Args a){
+    auto id=elementId(a);
+    auto ref=json_object_new_object();
+    json_object_object_add(ref,"element-6066-11e4-a52e-4f735466cecf",json_object_new_string(id.c_str()));
+    return frame(a,ref);
+}
+static Value defaultContent(int,Args a){return frame(a,nullptr);}
+static Value parentFrame(int,Args a){return historyCommand(a,"/frame/parent");}
+
+static Value waitClickable(int,Args a){
+    using namespace chrono;
+    auto url=sessions.get(a[0])+"/execute/sync";
+    auto body=object();
+    auto args=json_object_new_array();
+    json_object_object_add(body.get(),"args",args);
+    json_object_array_add(args,json_object_new_string(str(a[1]).c_str()));
+    // Re-query on each poll so DOM replacement cannot leave a stale reference.
+    json_object_object_add(body.get(),"script",json_object_new_string(R"JS(
+        const el=document.querySelector(arguments[0]);
+        if (!el || el.matches(':disabled') || el.closest('[inert],[aria-disabled="true"]')) return false;
+        if (getComputedStyle(el).visibility !== 'visible') return false;
+        for(let p=el;p;p=p.parentElement) if (+getComputedStyle(p).opacity===0) return false;
+        el.scrollIntoView({block:'nearest',inline:'nearest',behavior:'instant'});
+        const r=el.getClientRects()[0];
+        if (!r || !r.width || !r.height) return false;
+        const x=(Math.max(0,r.left)+Math.min(innerWidth,r.right))/2;
+        const y=(Math.max(0,r.top)+Math.min(innerHeight,r.bottom))/2;
+        return el.contains(document.elementFromPoint(x,y));
+    )JS"));
+    auto deadline=steady_clock::now()+milliseconds(integer(a[2],10,30000));
+    for(;;){
+        auto left=duration_cast<milliseconds>(deadline-steady_clock::now()).count();
+        check(left>0,"操作可能待機がタイムアウトしました");
+        auto v=request(url,"POST",body,long(left));
+        check(json_object_is_type(v.get(),json_type_boolean),"操作状態が不正です");
+        if(json_object_get_boolean(v.get())) return hajimu_bool(true);
+        this_thread::sleep_until(min(deadline,steady_clock::now()+milliseconds(80)));
+    }
+}
+static string decodeScreenshot(const string& encoded){
+    static const string alphabet="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    check(!encoded.empty() && encoded.size()%4==0,"Base64長が不正です");
+    string png;
+    png.reserve(encoded.size()/4*3);
+    unsigned bits=0,used=0,padding=0;
+    for(char c:encoded){
+        if(c=='='){++padding; continue;}
+        auto digit=alphabet.find(c);
+        if(padding || digit==string::npos) throw runtime_error("Base64文字が不正です");
+        bits=(bits<<6)|unsigned(digit);
+        used+=6;
+        if(used>=8){
+            used-=8;
+            png.push_back(char((bits>>used)&255));
+        }
+    }
+    check(padding<=2 && used==padding*2 && !(bits&((1u<<used)-1)),"Base64末尾が不正です");
+    check(png.size()>=57 && !png.compare(0,8,"\x89PNG\r\n\x1a\n") &&
+          !png.compare(8,8,"\0\0\0\rIHDR",8) &&
+          !png.compare(png.size()-12,12,"\0\0\0\0IEND\xae\x42\x60\x82",12),"PNG応答が不正です");
+    return png;
+}
+static Value screenshot(int,Args a){
+    auto path=str(a[1]);
+    check(fs::u8path(path).extension()==".png","保存先は.pngにしてください");
+    auto v=request(sessions.get(a[0])+"/screenshot","GET");
+    auto png=decodeScreenshot(jsonText(v.get(),"画像応答が不正です"));
+    Output out(path);
+    out.append(png.data(),png.size());
+    return out.finish(false);
+}
+static Value refresh(int,Args a){return historyCommand(a,"/refresh");}
+PLUGIN("hajimu_browser",API("要素待機","wait_for",waitFor,3),API("クリア","clear",clearElement,2),API("現在URL","current_url",currentUrl,1),API("クリック","click",clickElement,2),API("入力","type_text",inputText,3),API("本文","text",getText,2),API("開始","start",start,1),API("移動","navigate",go,2),API("題名","title",title,1),API("終了","quit",stop,1),
+    API("ヘッドレス開始","start_headless",headless,1),
+    API("要素数","count",countElements,2),
+    API("属性","attribute",attribute,3),
+    API("入力値","value",inputValue,2),
+    API("有効","is_enabled",enabled,2),
+    API("選択済み","is_selected",selected,2),
+    API("戻る","back",back,1),
+    API("進む","forward",forward,1),
+    API("再読み込み","refresh",refresh,1),
+    API("スクリーンショット","screenshot",screenshot,2),
+    API("タブ一覧","tabs",tabs,1),
+    API("現在タブ","current_tab",currentTab,1),
+    API("新規タブ","new_tab",newTab,1),
+    API("タブ切替","switch_tab",switchTab,2),
+    API("タブを閉じる","close_tab",closeTab,1),
+    API("フレーム切替","switch_frame",switchFrame,2),
+    API("親フレーム","parent_frame",parentFrame,1),
+    API("最上位フレーム","default_content",defaultContent,1),
+    API("操作可能待機","wait_clickable",waitClickable,3))

@@ -18,7 +18,14 @@ zip_FLAGS = $(if $(ARCHIVE_PREFIX),-I$(ARCHIVE_PREFIX)/include -L$(ARCHIVE_PREFI
 browser_FLAGS = $(shell pkg-config --cflags --libs json-c libcurl)
 python_FLAGS = $(shell python3-config --embed --includes --ldflags)
 PACKAGES := $(patsubst %/plugin.cpp,%,$(wildcard */plugin.cpp))
-.PHONY: all test
+.PHONY: all test test-real
 all: $(addprefix hajimu_,$(addsuffix .hjp,$(PACKAGES)))
 hajimu_%.hjp: %/plugin.cpp common.hpp $(wildcard db.hpp files.hpp output.hpp) $(SDK)/hajimu_plugin.h $(SDK)/hajimu_abi.h
 	$(CXX) $(CXXFLAGS) -I$(SDK) -I. -fPIC -shared $< $($*_FLAGS) -o $@
+
+test: all
+	python3 stress.py browser "$(HAJIMU)"
+
+CHROMEDRIVER ?= chromedriver
+test-real: all
+	python3 real_browser.py "$(HAJIMU)" "$(CHROMEDRIVER)"

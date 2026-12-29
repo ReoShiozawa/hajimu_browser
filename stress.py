@@ -6,7 +6,7 @@ pkg=sys.argv[1]
 exe=pathlib.Path(sys.argv[2]).resolve()
 base=pathlib.Path.cwd()
 src=base/pkg if (base/pkg/"example.jp").exists() else base
-with tempfile.TemporaryDirectory() as tmp:
+with tempfile.TemporaryDirectory(dir=base) as tmp:
     d=pathlib.Path(tmp)
     payload=bytes(range(256))*4096
     (d/"input.bin").write_bytes(payload)
@@ -35,6 +35,14 @@ with tempfile.TemporaryDirectory() as tmp:
                 requests.append((self.command,self.path,json.loads(body) if body else None))
                 value={"/session":{"sessionId":"abc"},"/session/abc/title":"Bridge",
                     "/session/abc/element":{"element-6066-11e4-a52e-4f735466cecf":"a.1"},
+                    "/session/abc/elements":[],
+                    "/session/abc/screenshot":"!!!!",
+                    "/session/abc/window/handles":["abc",None],
+                    "/session/abc/execute/sync":"false",
+                    "/session/abc/element/a.1/enabled":"false",
+                    "/session/abc/element/a.1/selected":False,
+                    "/session/abc/element/a.1/property/value":"東京",
+                    "/session/abc/element/a.1/attribute/data-id":"A\x00B",
                     "/session/abc/element/a.1/text":"Hajimu"}.get(self.path)
                 if self.command=="GET" and self.path=="/session/abc/url":
                     value="https://example.org/"
@@ -46,6 +54,8 @@ with tempfile.TemporaryDirectory() as tmp:
                     self.wfile.write(json.dumps({"value":{"error":"invalid session id"}}).encode())
                     return
                 missing=body and requests[-1][2].get("value")=="#late" and requests.count(requests[-1])==1
+                if body and requests[-1][2].get("value")=="#never":
+                    missing=True
                 if missing: value={"error":"no such element"}
                 self.send_response(404 if missing else 200)
                 self.end_headers()
@@ -58,13 +68,49 @@ with tempfile.TemporaryDirectory() as tmp:
     if pkg=="browser":
         code=code.replace('表示(P["quit"](session))', 'P["title"](session)\n表示(P["last_error"]() != "")\n表示(P["quit"](session))\nP["title"](session)\n表示(P["last_error"]() != "")')
     file=d/"run.jp"
+    if pkg=="browser":
+        extra = '''表示(P["count"](session,".empty"))
+表示(P["入力値"](session,"input"))
+表示(P["選択済み"](session,"input"))
+P["is_enabled"](session,"input")
+表示(P["エラー"]()!="")
+P["属性"](session,"input","data-id")
+表示(P["last_error"]()!="")
+P["attribute"](session,"input","../url")
+表示(P["last_error"]()!="")
+表示(is_null(P["attribute"](session,"input","missing")))
+表示(P["last_error"]()=="")
+P["wait_for"](session,"#never",240)
+表示(P["last_error"]()!="")
+P["screenshot"](session,"bad.png")
+表示(P["last_error"]()!="")
+P["tabs"](session)
+表示(P["last_error"]()!="")
+P["wait_clickable"](session,"#q",1000)
+表示(P["last_error"]()!="")
+表示(P["switch_frame"](session,"iframe"))
+表示(P["default_content"](session))
+表示(P["back"](session))
+表示(P["進む"](session))
+表示(P["refresh"](session))
+'''
+        code=code.replace('表示(P["quit"](session))',extra+'表示(P["quit"](session))')
     file.write_text(code.replace("./hajimu_",base.as_posix()+"/hajimu_"),encoding="utf-8")
     with resources:
         r=subprocess.run([exe,file],cwd=d,timeout=90,capture_output=True,encoding="utf-8")
     expected=(src/"expected.txt").read_text(encoding="utf-8").splitlines()
     if pkg=="serial" and os.name!="nt": expected+=["world","真"]
     if pkg=="browser":
-        expected[-1:]=["真","真","真"]
+        expected[-1:]=["真","0","東京","偽"]+["真"]*16
+        assert not (d/"bad.png").exists()
+        assert requests[-6:-4]==[
+            ("POST","/session/abc/frame",{"id":{"element-6066-11e4-a52e-4f735466cecf":"a.1"}}),
+            ("POST","/session/abc/frame",{"id":None})]
+        assert requests[0]==("POST","/session",{"capabilities":{}})
+        assert ("POST","/session/abc/elements",{"using":"css selector","value":".empty"}) in requests
+        assert requests[-4:-1]==[("POST","/session/abc/"+op,{}) for op in ("back","forward","refresh")]
+        assert not any(".." in path for _,path,_ in requests)
+        assert sum(bool(body and body.get("value")=="#never") for _,_,body in requests)>=2
         assert requests[1]==("POST","/session/abc/url",{"url":"https://example.org/"})
         assert requests[3]==("POST","/session/abc/element",{"using":"css selector","value":"#q"})
         assert requests[4]==("POST","/session/abc/element/a.1/value",{"text":"hello"})
