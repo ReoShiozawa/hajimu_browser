@@ -5,6 +5,7 @@
 #include "output.hpp"
 #include <curl/curl.h>
 #include <json-c/json.h>
+#include <filesystem>
 using Json=shared_ptr<json_object>;
 static Json object(){return Json(json_object_new_object(),json_object_put);}
 template<size_t limit>
@@ -313,6 +314,88 @@ static Value screenshot(int,Args a){
     return out.finish(false);
 }
 static Value refresh(int,Args a){return historyCommand(a,"/refresh");}
+// W3C WebDriver の入力操作。送信先はこれまでと同じローカルのdriver。
+static Value specialKey(int,Args a) {
+    const map<string,string> keys={
+        {"Enter","\uE007"},{"Tab","\uE004"},{"Escape","\uE00C"},{"Backspace","\uE003"},
+        {"Delete","\uE017"},{"ArrowLeft","\uE012"},{"ArrowUp","\uE013"},
+        {"ArrowRight","\uE014"},{"ArrowDown","\uE015"},{"Home","\uE011"},
+        {"End","\uE010"},{"Space"," "}
+    };
+    auto key=keys.find(str(a[2]));
+    check(key!=keys.end(),"未対応キー");
+    auto body=object();
+    json_object_object_add(body.get(),"text",json_object_new_string(key->second.c_str()));
+    request(element(a)+"/value","POST",body);
+    return hajimu_bool(true);
+}
+static void pointerMove(json_object* actions,json_object* origin,int x,int y,int duration){
+    auto movement=json_object_new_object();
+    json_object_object_add(movement,"type",json_object_new_string("pointerMove"));
+    json_object_object_add(movement,"origin",origin);
+    json_object_object_add(movement,"x",json_object_new_int(x));
+    json_object_object_add(movement,"y",json_object_new_int(y));
+    json_object_object_add(movement,"duration",json_object_new_int(duration));
+    json_object_array_add(actions,movement);
+}
+static void pointerButton(json_object* actions,const char* type){
+    auto event=json_object_new_object();
+    json_object_object_add(event,"type",json_object_new_string(type));
+    json_object_object_add(event,"button",json_object_new_int(0));
+    json_object_array_add(actions,event);
+}
+template<bool touch> static Value drag(int,Args a){
+    auto dx=integer(a[2],-4096,4096),dy=integer(a[3],-4096,4096);
+    auto duration=integer(a[4],1,5000);
+    auto id=elementId(a);
+    auto body=object();
+    auto list=json_object_new_array(),source=json_object_new_object(),params=json_object_new_object(),
+         actions=json_object_new_array(),origin=json_object_new_object();
+    json_object_object_add(body.get(),"actions",list);
+    json_object_array_add(list,source);
+    json_object_object_add(source,"type",json_object_new_string("pointer"));
+    json_object_object_add(source,"id",json_object_new_string("hajimu-pointer"));
+    json_object_object_add(source,"parameters",params);
+    json_object_object_add(params,"pointerType",json_object_new_string(touch?"touch":"mouse"));
+    json_object_object_add(source,"actions",actions);
+    json_object_object_add(origin,"element-6066-11e4-a52e-4f735466cecf",json_object_new_string(id.c_str()));
+    pointerMove(actions,origin,0,0,0);
+    pointerButton(actions,"pointerDown");
+    pointerMove(actions,json_object_new_string("pointer"),dx,dy,duration);
+    pointerButton(actions,"pointerUp");
+    auto endpoint=sessions.get(a[0])+"/actions";
+    try{request(endpoint,"POST",body,10000);}
+    catch(...){try{request(endpoint,"DELETE",{},3000);}catch(...){} throw;}
+    request(endpoint,"DELETE",{},3000);
+    return hajimu_bool(true);
+}
+static Value viewport(int,Args a){
+    auto w=integer(a[1],320,3840),h=integer(a[2],240,2160);
+    auto body=object();
+    json_object_object_add(body.get(),"width",json_object_new_int(w));
+    json_object_object_add(body.get(),"height",json_object_new_int(h));
+    request(sessions.get(a[0])+"/window/rect","POST",body);
+    return hajimu_bool(true);
+}
+static Value selectFile(int,Args a){
+    auto name=str(a[2]);
+    check(!name.empty()&&name.find_first_of("\r\n")==string::npos,"単一ファイルのパスが必要です");
+    auto pathname=std::filesystem::absolute(std::filesystem::u8path(name));
+    std::error_code ec;
+    check(std::filesystem::is_regular_file(std::filesystem::symlink_status(pathname,ec))&&!ec,
+          "通常ファイルが必要です");
+    auto bytes=std::filesystem::file_size(pathname,ec);
+    check(!ec&&bytes<=128u*1024*1024,"128MiBまでのファイルが必要です");
+    auto target=element(a);
+    auto type=request(target+"/property/type","GET");
+    check(jsonText(type.get(),"入力タイプなし")=="file","file input専用です");
+    auto full=pathname.u8string();
+    check(full.find_first_of("\r\n")==string::npos,"パスに改行は使用不可");
+    auto body=object();
+    json_object_object_add(body.get(),"text",json_object_new_string(full.c_str()));
+    request(target+"/value","POST",body);
+    return hajimu_bool(true);
+}
 PLUGIN("hajimu_browser",API("要素待機","wait_for",waitFor,3),API("クリア","clear",clearElement,2),API("現在URL","current_url",currentUrl,1),API("クリック","click",clickElement,2),API("入力","type_text",inputText,3),API("本文","text",getText,2),API("開始","start",start,1),API("移動","navigate",go,2),API("題名","title",title,1),API("終了","quit",stop,1),
     API("ヘッドレス開始","start_headless",headless,1),
     API("要素数","count",countElements,2),
@@ -332,4 +415,9 @@ PLUGIN("hajimu_browser",API("要素待機","wait_for",waitFor,3),API("クリア"
     API("フレーム切替","switch_frame",switchFrame,2),
     API("親フレーム","parent_frame",parentFrame,1),
     API("最上位フレーム","default_content",defaultContent,1),
-    API("操作可能待機","wait_clickable",waitClickable,3))
+    API("操作可能待機","wait_clickable",waitClickable,3),
+    API("特殊キー","special_key",specialKey,3),
+    API("ドラッグ","drag",drag<false>,5),
+    API("タッチ移動","touch_drag",drag<true>,5),
+    API("ウィンドウ寸法","window_size",viewport,3),
+    API("ファイル選択","select_file",selectFile,3))

@@ -100,3 +100,19 @@ make test-real HAJIMU=/path/to/nihongo CHROMEDRIVER=/path/to/chromedriver
 ## ライセンス
 [MIT License](LICENSE) © 2026 Reo Shiozawa。
 [第三者の権利表示と再配布条件](THIRD_PARTY_NOTICES.txt)も参照してください。
+
+### 操作を再現するテスト向けAPI
+
+| 日本語 | English |
+|---|---|
+| `特殊キー` | `special_key(session, css, key)` |
+| `ドラッグ` | `drag(session, css, dx, dy, durationMs)` |
+| `タッチ移動` | `touch_drag(session, css, dx, dy, durationMs)` |
+| `ウィンドウ寸法` | `window_size(session, width, height)` |
+| `ファイル選択` | `select_file(session, css, path)` |
+
+特殊キーはEnter/Tab/Escape/Backspace/Delete/ArrowLeft/ArrowRight/ArrowUp/ArrowDown/Home/End/Space。マウス・タッチは要素の中心から指定した方向へ移動します（座標差±4096px、期間1〜5000ms）。W3C Actionsで操作し、成否後に入力状態を解放します。ウィンドウ寸法は幅320〜3840、高さ240〜2160でウィンドウ外枠の指定。端末エミュレーションや埋込WebViewではありません。
+
+ファイル選択は利用者が明示する単一の通常ファイル（128MiB以下）のみです。ファイル入力以外の要素、シンボリックリンク、改行を含むパスは拒否します。ページのchangeハンドラが動作し得るため、信頼できる画面と許可されたファイルだけに使います。ファイル送信・アップロードはページ側の責務です。
+
+独立したChrome/ChromeDriver実ブラウザ回帰では、ローカルの合成ページでキー、マウス・タッチのpointerType、8MiBの合成ファイルの選択、既存のフレーム/タブ/PNG取得を検査します。
