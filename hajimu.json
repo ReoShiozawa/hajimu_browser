@@ -1,7 +1,7 @@
 {
   "schema_version": 2,
   "name": "hajimu_browser",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "ローカルWebDriverによるブラウザ操作",
   "author": "HajimuProject開発チーム",
   "license": "MIT",

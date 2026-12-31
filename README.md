@@ -1,6 +1,6 @@
 # hajimu_browser
 
-WebDriver client for Hajimu · [v0.3.0](https://github.com/ReoShiozawa/hajimu_browser/releases/tag/v0.3.0) · [API](#api) · [技術資料](docs/usage.md) · [変更履歴](CHANGELOG.md)
+WebDriver client for Hajimu · [v0.4.0](https://github.com/ReoShiozawa/hajimu_browser/releases/tag/v0.4.0) · [API](#api) · [技術資料](docs/usage.md) · [変更履歴](CHANGELOG.md)
 
 ローカルで起動したWebDriverを介してブラウザを操作します。CSSセレクターで要素を指定します。
 

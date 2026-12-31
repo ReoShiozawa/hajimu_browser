@@ -1,4 +1,4 @@
-#define PACKAGE_VERSION "0.3.0"
+#define PACKAGE_VERSION "0.4.0"
 #include <thread>
 #include <chrono>
 #include "common.hpp"
