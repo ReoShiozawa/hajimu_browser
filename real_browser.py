@@ -22,6 +22,12 @@ class Site(http.server.BaseHTTPRequestHandler):
           <div id=cover style="position:absolute;inset:0"></div>
         </div>
         <button id=release onclick="ready.disabled=false;setTimeout(()=>cover.remove(),500)">Start</button>
+        <div id=pad style="position:relative;width:120px;height:90px;background:#eee;touch-action:none"
+           data-last="none"
+           onpointerdown="this.setPointerCapture(event.pointerId)"
+           onpointerup="this.dataset.last=event.pointerType">
+        </div><input type=file id=filetest onchange="document.querySelector('#length').textContent=this.files[0].size">
+        <output id=length>0</output>
         <script>setTimeout(()=>document.body.insertAdjacentHTML(
             'beforeend','<p id=late>完了</p>'),250)</script>"""
         if self.path == "/next":
@@ -94,7 +100,7 @@ P["screenshot"](s,"existing.png")
 表示(P["title"](s))
 表示(P["終了"](s))
 ''', encoding="utf-8")
-    expected = ["真", "入力", "2", "0", "日本"] + ["真"]*3 + ["Hello世界",
+    expected = ["真", "入力", "3", "0", "日本"] + ["真"]*3 + ["Hello世界",
                 "真", "真", "偽", "真", "偽", "真", "真", "真", "完了",
                 "1", "真", "真", "内側"] + ["真"]*8 + [
                 "OK", "真", "真", "真", "2", "真", "真", "入力", "真", "真", "真",
@@ -120,6 +126,34 @@ P["screenshot"](s,"existing.png")
     assert pos==len(png) and chunk==b"IEND" and zlib.decompress(compressed)
 
 
+def run_actions(folder, port, url):
+    data=folder/"試料.bin"
+    data.write_bytes(bytes(8*1024*1024))
+    script=folder/"actions.jp"
+    script.write_text(f'''取り込む "{Path.cwd()}/hajimu_browser.hjp" として P
+変数 s = P["start_headless"]({port})
+表示(P["window_size"](s,900,700))
+表示(P["navigate"](s,"{url}"))
+表示(P["type_text"](s,"#q","abc"))
+表示(P["special_key"](s,"#q","Backspace"))
+表示(P["value"](s,"#q"))
+表示(P["drag"](s,"#pad",25,10,180))
+表示(P["attribute"](s,"#pad","data-last"))
+表示(P["touch_drag"](s,"#pad",-25,10,180))
+表示(P["attribute"](s,"#pad","data-last"))
+表示(P["select_file"](s,"#filetest","{data.as_posix()}"))
+表示(P["text"](s,"#length"))
+表示(P["select_file"](s,"#q","{data.as_posix()}"))
+表示(P["last_error"]()!="")
+表示(P["special_key"](s,"#q","Unknown"))
+表示(P["last_error"]()!="")
+表示(P["quit"](s))
+''',encoding="utf-8")
+    result=subprocess.run([Path(sys.argv[1]).resolve(),script],cwd=folder,timeout=90,capture_output=True,text=True)
+    expected=["真","真","真","真","ab","真","mouse","真","touch","真","8388608","null","真","null","真","真"]
+    assert result.returncode==0 and result.stdout.splitlines()==expected, (result.stdout,result.stderr,expected)
+
+
 with tempfile.TemporaryDirectory(dir=Path.cwd()) as tmp, \
         http.server.HTTPServer(("127.0.0.1", 0), Site) as site:
     threading.Thread(target=site.serve_forever, daemon=True).start()
@@ -140,6 +174,7 @@ with tempfile.TemporaryDirectory(dir=Path.cwd()) as tmp, \
         else:
             raise TimeoutError("ChromeDriver")
         run(Path(tmp), port, f"http://127.0.0.1:{site.server_port}/")
+        run_actions(Path(tmp), port, f"http://127.0.0.1:{site.server_port}/")
     finally:
         driver.terminate()
         driver.wait(timeout=10)
