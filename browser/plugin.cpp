@@ -6,6 +6,7 @@
 #include <curl/curl.h>
 #include <json-c/json.h>
 #include <filesystem>
+#include <set>
 using Json=shared_ptr<json_object>;
 static Json object(){return Json(json_object_new_object(),json_object_put);}
 template<size_t limit>
@@ -55,7 +56,8 @@ static Json request(string url,string method,Json body={},long timeout=20000,con
     return Json(root,v);
 }
 static Handles<string> sessions;
-static Value startSession(Args a,bool chrome){
+static set<int> fixtureSessions;
+static Value startSession(Args a,bool chrome,bool fixture=false){
     string url="http://127.0.0.1:"+to_string(integer(a[0],1,65535))+"/session";
     auto body=object();
     auto caps=json_object_new_object();
@@ -70,6 +72,11 @@ static Value startSession(Args a,bool chrome){
         json_object_object_add(opts,"args",flags);
         for(auto flag:{"--headless","--disable-background-networking","--no-first-run"})
             json_object_array_add(flags,json_object_new_string(flag));
+        if(fixture){
+            for(auto flag:{"--disable-sync","--disable-component-update","--disable-extensions",
+                 "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost"})
+                json_object_array_add(flags,json_object_new_string(flag));
+        }
     }
     auto v=request(url,"POST",body);
     check(bool(v),"セッション応答なし");
@@ -77,13 +84,29 @@ static Value startSession(Args a,bool chrome){
     check(json_object_is_type(id,json_type_string),"セッションIDなし");
     string key=jsonText(id,"IDを取得できません");
     check(!key.empty() && key.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_")==string::npos,"セッションID不正");
-    return sessions.add(url+"/"+key);
+    auto idValue=sessions.add(url+"/"+key);
+    if(fixture)fixtureSessions.insert(int(idValue.number));
+    return idValue;
 }
 static Value start(int,Args a){return startSession(a,false);}
 static Value headless(int,Args a){return startSession(a,true);}
+static Value fixtureHeadless(int,Args a){return startSession(a,true,true);}
+static bool fixtureURL(const string& url){
+    constexpr const char* prefix="http://127.0.0.1:";
+    const size_t begin=strlen(prefix);
+    if(url.size()>8192||url.rfind(prefix,0)!=0)return false;
+    size_t p=begin;
+    unsigned port=0;
+    while(p<url.size()&&url[p]>='0'&&url[p]<='9'){
+        if(p-begin>=5)return false;
+        port=port*10+unsigned(url[p++]-'0');
+    }
+    return p>begin&&port>=1&&port<=65535&&(p==url.size()||url[p]=='/');
+}
 static Value go(int,Args a){
     string url=str(a[1]);
     check(url.rfind("https://",0)==0 || url.rfind("http://",0)==0,"HTTPまたはHTTPSに限定しています");
+    if(fixtureSessions.count(integer(a[0],1)))check(fixtureURL(url),"fixtureは明示ローカルURL専用です");
     auto body=object();
     json_object_object_add(body.get(),"url",json_object_new_string(url.c_str()));
     request(sessions.get(a[0])+"/url","POST",body);
@@ -158,6 +181,7 @@ static Value currentUrl(int,Args a){
 static Value stop(int,Args a){
     // Drivers may already have closed the session (window closed or timed out).
     request(sessions.get(a[0]),"DELETE",{},20000,"invalid session id");
+    fixtureSessions.erase(integer(a[0],1));
     return sessions.close(a[0]);
 }
 static Value countElements(int,Args a){
@@ -396,7 +420,14 @@ static Value selectFile(int,Args a){
     request(target+"/value","POST",body);
     return hajimu_bool(true);
 }
-PLUGIN("hajimu_browser",API("要素待機","wait_for",waitFor,3),API("クリア","clear",clearElement,2),API("現在URL","current_url",currentUrl,1),API("クリック","click",clickElement,2),API("入力","type_text",inputText,3),API("本文","text",getText,2),API("開始","start",start,1),API("移動","navigate",go,2),API("題名","title",title,1),API("終了","quit",stop,1),
+#include "input_evidence.hpp"
+PLUGIN("hajimu_browser",
+    API("ローカル試験開始","start_fixture_headless",fixtureHeadless,1),
+    API("原文テキスト","literal_text",literalText,2),
+    API("入力観測開始","observe_input",observeInput,2),
+    API("入力証跡","input_evidence",inputEvidence,1),
+    API("入力観測終了","end_input_observation",endObserve,1),
+    API("入力安定待機","wait_input_stable",waitStable,3),API("要素待機","wait_for",waitFor,3),API("クリア","clear",clearElement,2),API("現在URL","current_url",currentUrl,1),API("クリック","click",clickElement,2),API("入力","type_text",inputText,3),API("本文","text",getText,2),API("開始","start",start,1),API("移動","navigate",go,2),API("題名","title",title,1),API("終了","quit",stop,1),
     API("ヘッドレス開始","start_headless",headless,1),
     API("要素数","count",countElements,2),
     API("属性","attribute",attribute,3),

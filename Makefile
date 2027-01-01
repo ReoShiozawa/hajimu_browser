@@ -20,7 +20,7 @@ python_FLAGS = $(shell python3-config --embed --includes --ldflags)
 PACKAGES := $(patsubst %/plugin.cpp,%,$(wildcard */plugin.cpp))
 .PHONY: all test test-real
 all: $(addprefix hajimu_,$(addsuffix .hjp,$(PACKAGES)))
-hajimu_%.hjp: %/plugin.cpp common.hpp $(wildcard db.hpp files.hpp output.hpp) $(SDK)/hajimu_plugin.h $(SDK)/hajimu_abi.h
+hajimu_%.hjp: %/plugin.cpp common.hpp browser/input_evidence.hpp $(wildcard db.hpp files.hpp output.hpp) $(SDK)/hajimu_plugin.h $(SDK)/hajimu_abi.h
 	$(CXX) $(CXXFLAGS) -I$(SDK) -I. -fPIC -shared $< $($*_FLAGS) -o $@
 
 test: all
@@ -29,3 +29,7 @@ test: all
 CHROMEDRIVER ?= chromedriver
 test-real: all
 	python3 real_browser.py "$(HAJIMU)" "$(CHROMEDRIVER)"
+
+.PHONY: test-input-evidence
+test-input-evidence: all
+	python3 input_evidence_test.py "$(HAJIMU)" "$(CHROMEDRIVER)"

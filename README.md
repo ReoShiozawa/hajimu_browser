@@ -116,3 +116,37 @@ make test-real HAJIMU=/path/to/nihongo CHROMEDRIVER=/path/to/chromedriver
 ファイル選択は利用者が明示する単一の通常ファイル（128MiB以下）のみです。ファイル入力以外の要素、シンボリックリンク、改行を含むパスは拒否します。ページのchangeハンドラが動作し得るため、信頼できる画面と許可されたファイルだけに使います。ファイル送信・アップロードはページ側の責務です。
 
 独立したChrome/ChromeDriver実ブラウザ回帰では、ローカルの合成ページでキー、マウス・タッチのpointerType、8MiBの合成ファイルの選択、既存のフレーム/タブ/PNG取得を検査します。
+
+### ローカル画面の入力状態を観測する
+
+実アプリの入力挙動を比較するため、通常の値取得・操作と独立した固定観測APIを用意しました。
+
+| 日本語 / English | 契約 |
+|---|---|
+| ローカル試験開始 / start_fixture_headless | (WebDriverポート) 新規ヘッドレスChrome。明示navigateはhttp://127.0.0.1:port/以下に限定 |
+| 原文テキスト / literal_text | (session,CSS) DOMのtextContent（空白・改行をそのまま、131072 UTF-16単位まで） |
+| 入力観測開始 / observe_input | (session,CSS) 最初の一致要素。以前の観測を破棄して開始 |
+| 入力証跡 / input_evidence | (session) JSON文字列の固定スナップショット |
+| 入力安定待機 / wait_input_stable | (session, 継続ms, 最大待機ms) 観測された変化のない状態をJSONで返す |
+| 入力観測終了 / end_input_observation | (session) 自分の観測リスナーを解放 |
+
+DOM上のフォーカス・値のUTF-16長・selectionStart/End/Direction・矩形・無効状態、
+compositionやinputなどのイベント種別とisTrusted/isComposingを最大128件記録します。
+入力内容、キー、Cookie、URL、イベントのdataは保存しません。パスワード欄の観測は拒否します。
+イベント観測前のIME状態は分からず、compositionSeenは観測済みの場合のみ真です。
+ページ内で作られた合成compositionイベントも記録されますが、isTrusted=falseで区別します。
+OSの物理IME入力を再現・認証する機能ではありません。対象DOMが置換された場合やページ移動で喪失した場合は
+再観測が必要で、古い要素を操作しません。
+
+安定待機は50〜10000msの安定継続、最大50〜30000msの待機を設定します。
+観測済みcomposition中は成功にせず、DOM置換・期限切れはエラーにします。
+PerformanceResourceTimingの完了済みエントリ数と末尾最大4096件のresponseEnd最大値も比較します。
+**これはネットワークアイドル・未完了通信の不存在の証明ではありません。** ページ側の完了条件と併用してください。
+ローカル試験開始はバックグラウンド通信を抑止する追加Chromeフラグを使いますが、
+ブラウザそのもののネットワークsandboxではありません。信頼済みのローカル試験ページ専用で、
+リダイレクトやページ自体の通信を安全と見なすものではありません。
+ユーザーの既存ブラウザプロファイルへ接続する機能ではなく、新規の独立した試験セッションを使います。
+
+`make test-input-evidence HAJIMU=... CHROMEDRIVER=...` は合成ローカル画面だけで
+WebDriver実入力、合成IMEイベントの区別、UTF-16・原文DOMテキスト・フォーカス・安定待機・
+リソース完了・要素置換を確認します。
